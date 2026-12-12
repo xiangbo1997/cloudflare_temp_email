@@ -19,6 +19,12 @@ res = requests.get(
 
 **注意**：`/api/mails` 按设计返回的是原始 RFC822 数据（如 `source`/`raw`），不保证直接包含 `subject`、`text`、`html` 等已解析字段。若要直接读取正文，请在客户端侧解析 `raw`（例如 `mail-parser-wasm`、`postal-mime`）。
 
+### 轮询和翻页
+
+- 轮询最新邮件时可用 `limit=10&offset=0&include_count=false`。接口会跳过总数查询，返回的 `count` 为 `0`。省略 `include_count` 时，第一页照常返回邮箱邮件总数。
+- 查更早的邮件时，将当前页最后一封邮件的 `id` 传给 `before_id`，例如 `limit=10&before_id=42`。接口按 ID 降序返回小于该 ID 的邮件，`count` 为 `0`。使用 `before_id` 时可以省略 `offset` 或传 `offset=0`。
+- `/api/parsed_mails` 也支持这两个参数。
+
 ## admin 邮件 API
 
 支持 `address` 过滤

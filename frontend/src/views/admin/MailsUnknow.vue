@@ -2,11 +2,12 @@
 import { api } from '../../api'
 import MailBox from '../../components/MailBox.vue';
 
-const fetchMailUnknowData = async (limit, offset) => {
+const fetchMailUnknowData = async (limit, offset, includeCount) => {
     return await api.fetch(
         `/admin/mails_unknow`
         + `?limit=${limit}`
         + `&offset=${offset}`
+        + `&include_count=${includeCount}`
     );
 }
 

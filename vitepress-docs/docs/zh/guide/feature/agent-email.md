@@ -40,6 +40,8 @@
 
 `limit` 范围 `1..100`，`offset` 从 0 开始。
 
+轮询可传 `include_count=false` 跳过邮件总数查询。翻更早的邮件可传上一页最后一封邮件的 `id` 作为 `before_id`。[轮询和翻页参数](./mail-api.md#轮询和翻页)
+
 `parsedMail` 结构：
 
 ```json

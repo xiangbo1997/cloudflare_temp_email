@@ -714,7 +714,7 @@ export const hideObjectFields = <T extends Record<string, unknown>>(
  */
 export const handleMailListQuery = async (
     c: Context<HonoCustomType>,
-    query: string, countQuery: string, params: string[],
+    query: string, countQuery: string | null, params: (string | number)[],
     limit: string | number | undefined | null,
     offset: string | number | undefined | null,
     orderBy?: string
@@ -724,16 +724,22 @@ export const handleMailListQuery = async (
     if (typeof limit === "string") limit = parseInt(limit);
     if (typeof offset === "string") offset = parseInt(offset);
     if (!limit || limit < 0 || limit > 100) return c.text(msgs.InvalidLimitMsg, 400);
-    if (offset == null || offset == undefined || offset < 0) return c.text(msgs.InvalidOffsetMsg, 400);
+    if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) {
+        return c.text(msgs.InvalidOffsetMsg, 400);
+    }
     const orderClause = orderBy || 'id desc';
     const resultsQuery = `${query} order by ${orderClause} limit ? offset ?`;
     const { results } = await c.env.DB.prepare(resultsQuery).bind(
         ...params, limit, offset
     ).all();
     const resolvedResults = await resolveRawEmailList(results);
-    const count = offset == 0 && c.req.query("include_count") !== "false" ? await c.env.DB.prepare(
-        countQuery
-    ).bind(...params).first("count") : 0;
+    let count = 0;
+    if (countQuery && offset === 0 && c.req.query('include_count') !== 'false') {
+        // A partial first page already contains every matching row.
+        count = results.length < limit
+            ? results.length
+            : await c.env.DB.prepare(countQuery).bind(...params).first<number>('count') ?? 0;
+    }
     return c.json({ results: resolvedResults, count });
 }
 

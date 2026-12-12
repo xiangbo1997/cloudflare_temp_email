@@ -126,6 +126,7 @@ const messages: LocaleMessages = {
     // Pagination related
     InvalidLimitMsg: "Invalid limit",
     InvalidOffsetMsg: "Invalid offset",
+    InvalidBeforeIdMsg: "before_id must be a positive integer and requires offset=0 or no offset",
 
     // Clear inbox/sent items related
     FailedClearInboxMsg: "Failed to clear inbox",

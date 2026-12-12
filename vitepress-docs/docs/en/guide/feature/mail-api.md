@@ -19,6 +19,12 @@ res = requests.get(
 
 **Note**: `/api/mails` returns raw RFC822 data by design (for example `source`/`raw`), and it does not guarantee parsed fields such as `subject`, `text`, or `html`. Parse the raw source on the client side (for example with `mail-parser-wasm` or `postal-mime`) if you need readable message content.
 
+### Polling and pagination
+
+- Use `limit=10&offset=0&include_count=false` when polling for the latest messages. This skips the count query and returns `count: 0`. Omit `include_count` to get the mailbox total on the first page.
+- To fetch older messages, pass the last message ID from the current page as `before_id`, for example `limit=10&before_id=42`. The API returns messages with smaller IDs in descending order and sets `count` to `0`. Omit `offset` or set it to `0` when using `before_id`.
+- `/api/parsed_mails` supports both parameters too.
+
 ## Admin Mail API
 
 Supports `address` filter

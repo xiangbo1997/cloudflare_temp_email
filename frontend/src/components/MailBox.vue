@@ -1,5 +1,5 @@
 <script setup>
-import { watch, onMounted, ref, onBeforeUnmount, computed } from "vue";
+import { watch, onMounted, ref, onBeforeUnmount, computed, nextTick } from "vue";
 import { useMessage } from 'naive-ui'
 import { useScopedI18n } from '@/i18n/app'
 import { useGlobalState } from '../store'
@@ -8,6 +8,7 @@ import { useIsMobile } from '../utils/composables'
 import { processItem } from '../utils/email-parser'
 import { utcToLocalDate } from '../utils';
 import { buildReplyModel, buildForwardModel } from '../utils/mail-actions'
+import { useMailAutoRefresh } from '../utils/mail-auto-refresh'
 import MailContentRenderer from "./MailContentRenderer.vue";
 import AiExtractInfo from "./AiExtractInfo.vue";
 
@@ -71,12 +72,10 @@ const {
   isDark, mailboxSplitSize, mailListView, mailListPreviewLineClamp, indexTab, loading, useUTCDate,
   autoRefresh, configAutoRefreshInterval, sendMailModel
 } = useGlobalState()
-const autoRefreshInterval = ref(configAutoRefreshInterval.value)
 const rawData = ref([])
-const timer = ref(null)
 const fetching = ref(false)
-let refreshFailures = 0
-let automaticRefreshes = 0
+let refreshRequest = 0
+let pageRefresh
 
 const count = ref(0)
 const page = ref(1)
@@ -147,9 +146,7 @@ const prevMail = async () => {
   if (currentIndex > 0) {
     openMail(data.value[currentIndex - 1])
   } else if (page.value > 1) {
-    page.value--
-    await refresh()
-    if (data.value.length > 0) {
+    if (await changePage(page.value - 1) && data.value.length > 0) {
       openMail(data.value[data.value.length - 1])
     }
   }
@@ -162,9 +159,7 @@ const nextMail = async () => {
   if (currentIndex < data.value.length - 1) {
     openMail(data.value[currentIndex + 1])
   } else if (count.value > page.value * pageSize.value) {
-    page.value++
-    await refresh()
-    if (data.value.length > 0) {
+    if (await changePage(page.value + 1) && data.value.length > 0) {
       openMail(data.value[0])
     }
   }
@@ -180,75 +175,66 @@ const multiActionDeleteProgress = ref({ percentage: 0, tip: '0/0' })
 
 const { t } = useScopedI18n('components.MailBox')
 
-const setupAutoRefresh = async (autoRefresh) => {
-  // auto refresh every configAutoRefreshInterval seconds
-  autoRefreshInterval.value = configAutoRefreshInterval.value;
-  if (autoRefresh) {
-    clearInterval(timer.value);
-    timer.value = setInterval(async () => {
-      if (loading.value || fetching.value || document.hidden) return;
-      autoRefreshInterval.value--;
-      if (autoRefreshInterval.value <= 0) {
-        autoRefreshInterval.value = configAutoRefreshInterval.value;
-        // 每五次自动刷新校准总数，其余跳过 COUNT 扫描。
-        await backFirstPageAndRefresh(++automaticRefreshes % 5 === 0);
-        autoRefreshInterval.value = Math.min(1800, Math.max(1, configAutoRefreshInterval.value) * 2 ** Math.min(refreshFailures, 8));
-      }
-    }, 1000)
-  } else {
-    clearInterval(timer.value)
-    timer.value = null
-  }
-}
-
-watch(autoRefresh, async (autoRefresh, old) => {
-  setupAutoRefresh(autoRefresh)
-}, { immediate: true })
-
-watch([page, pageSize], async ([page, pageSize], [oldPage, oldPageSize]) => {
-  if (page !== oldPage || pageSize !== oldPageSize) {
-    await refresh();
-  }
+watch([page, pageSize], () => {
+  pageRefresh = refresh();
 })
 
 const refresh = async (includeCount = true) => {
-  includeCount = includeCount !== false;
-  if (fetching.value) return;
+  const request = ++refreshRequest;
+  const limit = pageSize.value;
+  const offset = (page.value - 1) * limit;
   fetching.value = true;
-  loading.value = true;
   try {
-    const { results, count: totalCount } = await props.fetchMailData(
-      pageSize.value, (page.value - 1) * pageSize.value, includeCount === true
-    );
-    refreshFailures = 0;
-    rawData.value = await Promise.all(results.map(async (item) => {
+    const { results, count: totalCount } = await props.fetchMailData(limit, offset, includeCount);
+    if (request !== refreshRequest) return false;
+    const mails = await Promise.all(results.map(async (item) => {
       item.checked = false;
       return await processItem(item);
     }));
-    if (includeCount === true && page.value === 1) {
-      count.value = totalCount;
+    if (request !== refreshRequest) return false;
+    rawData.value = mails;
+    if (offset === 0) {
+      if (includeCount || totalCount > 0) {
+        count.value = totalCount;
+      } else if (results.length < limit) {
+        // A partial first page also gives us the exact total when the count was skipped.
+        count.value = results.length;
+      } else {
+        count.value = Math.max(count.value, results.length);
+      }
     }
-    count.value = Math.max(count.value, (page.value - 1) * pageSize.value + results.length);
     curMail.value = null;
     if (!isMobile.value && !mailListView.value && data.value.length > 0) {
       curMail.value = data.value[0];
     }
+    return true;
   } catch (error) {
-    refreshFailures++;
-    message.error(error.message || "error");
-    console.error(error);
+    if (request === refreshRequest) {
+      message.error(error.message || "error");
+      console.error(error);
+    }
+    return false;
   } finally {
-    fetching.value = false;
-    loading.value = false;
+    if (request === refreshRequest) fetching.value = false;
   }
 };
 
-const backFirstPageAndRefresh = async (includeCount = true) => {
-  if (page.value !== 1) {
-    page.value = 1; // watcher 负责请求，避免重复刷新。
-    return;
-  }
-  await refresh(includeCount === false ? false : true);
+const { seconds: autoRefreshInterval, reset: resetAutoRefresh } = useMailAutoRefresh(
+  () => Math.max(1, configAutoRefreshInterval.value),
+  () => autoRefresh.value && page.value === 1 && !fetching.value && !loading.value && !multiActionMode.value,
+  refresh,
+);
+watch(autoRefresh, resetAutoRefresh);
+
+const changePage = async (targetPage) => {
+  if (page.value === targetPage) return refresh();
+  page.value = targetPage;
+  await nextTick();
+  return pageRefresh;
+};
+
+const backFirstPageAndRefresh = async () => {
+  if (await changePage(1)) resetAutoRefresh();
 }
 
 const clickRow = (row) => {
@@ -379,7 +365,7 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
-  clearInterval(timer.value)
+  refreshRequest++;
 })
 </script>
 

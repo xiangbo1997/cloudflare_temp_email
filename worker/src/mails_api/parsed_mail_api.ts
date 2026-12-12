@@ -1,7 +1,8 @@
 import { Context } from 'hono'
 
-import { commonParseMail, handleMailListQuery, updateAddressUpdatedAt } from '../common'
+import { commonParseMail } from '../common'
 import { resolveRawEmailRow } from '../gzip'
+import { listAddressMails } from './list_mails';
 
 const toParsedMailRow = async (row: Record<string, unknown>): Promise<Record<string, unknown>> => {
     const raw = typeof row.raw === 'string' ? row.raw : '';
@@ -23,15 +24,7 @@ const toParsedMailRow = async (row: Record<string, unknown>): Promise<Record<str
 };
 
 const listParsedMails = async (c: Context<HonoCustomType>) => {
-    const { address } = c.get("jwtPayload");
-    if (!address) return c.json({ "error": "No address" }, 400);
-    const { limit, offset } = c.req.query();
-    if (Number.parseInt(offset) <= 0) updateAddressUpdatedAt(c, address);
-    const listRes = await handleMailListQuery(c,
-        `SELECT * FROM raw_mails where address = ?`,
-        `SELECT count(*) as count FROM raw_mails where address = ?`,
-        [address], limit, offset
-    );
+    const listRes = await listAddressMails(c);
     if (listRes.status !== 200) return listRes;
     const { results, count } = await listRes.json() as { results: Record<string, unknown>[], count: number };
     const parsed = await Promise.all(results.map(toParsedMailRow));

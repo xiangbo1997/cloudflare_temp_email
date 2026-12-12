@@ -124,6 +124,7 @@ export type LocaleMessages = {
     // Pagination related
     InvalidLimitMsg: string
     InvalidOffsetMsg: string
+    InvalidBeforeIdMsg: string
 
     // Clear inbox/sent items related
     FailedClearInboxMsg: string

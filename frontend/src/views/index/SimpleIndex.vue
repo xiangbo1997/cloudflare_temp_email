@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, computed, watch, onBeforeUnmount } from 'vue'
+import { ref, onMounted, computed, onBeforeUnmount } from 'vue'
 import { useScopedI18n } from '@/i18n/app'
 import { useMessage } from 'naive-ui'
 import {
@@ -16,10 +16,11 @@ import { api } from '../../api'
 import Login from '../common/Login.vue'
 import AccountSettings from './AccountSettings.vue'
 import { processItem } from '../../utils/email-parser'
+import { useMailAutoRefresh } from '../../utils/mail-auto-refresh'
 import MailContentRenderer from '../../components/MailContentRenderer.vue'
 import AddressSelect from '../../components/AddressSelect.vue'
 
-const { jwt, settings, useSimpleIndex, showAddressCredential, openSettings, loading } = useGlobalState()
+const { settings, useSimpleIndex, openSettings, loading } = useGlobalState()
 const message = useMessage()
 
 // 邮件数据
@@ -27,11 +28,8 @@ const currentPage = ref(1)
 const totalCount = ref(0)
 const currentMail = ref(null)
 const showAccountSettingsCard = ref(false)
-const currentAutoRefreshInterval = ref(60)
-const timer = ref(null)
 const fetching = ref(false)
-let refreshFailures = 0
-let automaticRefreshes = 0
+let refreshRequest = 0
 
 const { t } = useScopedI18n('views.index.SimpleIndex')
 
@@ -47,23 +45,30 @@ const copyAddress = async () => {
 
 // 获取邮件数据
 const fetchMails = async (includeCount = true) => {
-    if (!settings.value.address || fetching.value) return false
+    if (!settings.value.address) return false
+    const request = ++refreshRequest
+    const offset = currentPage.value - 1
     fetching.value = true
     try {
-        const { results, count } = await api.fetch(`/api/mails?limit=1&offset=${currentPage.value - 1}&include_count=${includeCount}`)
-        if (includeCount && currentPage.value === 1) totalCount.value = count;
-        totalCount.value = Math.max(totalCount.value, results.length ? currentPage.value : 0);
-        const rawMail = results && results.length > 0 ? results[0] : null
-        currentMail.value = rawMail ? await processItem(rawMail) : null
-        refreshFailures = 0
+        const { results, count } = await api.fetch(`/api/mails?limit=1&offset=${offset}&include_count=${includeCount}`)
+        if (request !== refreshRequest) return false
+        const rawMail = results[0]
+        const mail = rawMail ? await processItem(rawMail) : null
+        if (request !== refreshRequest) return false
+        if (offset === 0) {
+            if (includeCount || count > 0) totalCount.value = count
+            else totalCount.value = rawMail ? Math.max(totalCount.value, 1) : 0
+        }
+        currentMail.value = mail
         return true
     } catch (error) {
-        refreshFailures++
-        console.error('Failed to fetch mails:', error)
-        message.error('获取邮件失败')
+        if (request === refreshRequest) {
+            console.error('Failed to fetch mails:', error)
+            message.error('获取邮件失败')
+        }
         return false
     } finally {
-        fetching.value = false
+        if (request === refreshRequest) fetching.value = false
     }
 }
 
@@ -101,14 +106,13 @@ const deleteMail = async () => {
 
 // 刷新邮件
 const refreshMails = async () => {
-    if (loading.value) return
-    if (currentPage.value !== 1) {
-        currentPage.value = 1
-        return // watcher 负责请求。
-    }
+    if (loading.value || fetching.value) return
+    currentPage.value = 1
     showAccountSettingsCard.value = false
-    currentAutoRefreshInterval.value = 60
-    if (await fetchMails()) message.success(t('refreshSuccess'))
+    if (await fetchMails()) {
+        resetAutoRefresh()
+        message.success(t('refreshSuccess'))
+    }
 }
 
 // 分页控制
@@ -121,41 +125,32 @@ const isFirstPage = computed(() => currentPage.value === 1)
 const prevPage = async () => {
     if (canGoPrev.value) {
         currentPage.value--
+        await fetchMails()
     }
 }
 
 const nextPage = async () => {
     if (canGoNext.value) {
         currentPage.value++
+        await fetchMails()
     }
 }
 
-// 监听页面变化
-watch(currentPage, () => {
-    fetchMails()
-})
+const { seconds: currentAutoRefreshInterval, reset: resetAutoRefresh } = useMailAutoRefresh(
+    () => 60,
+    () => Boolean(settings.value.address) && isFirstPage.value
+        && !showAccountSettingsCard.value && !loading.value && !fetching.value,
+    fetchMails,
+)
 
 onMounted(async () => {
+    const request = refreshRequest
     await api.getSettings()
-    await fetchMails()
-
-    // 启动自动刷新
-    timer.value = setInterval(async () => {
-        if (document.hidden || fetching.value || loading.value) return
-        if (!isFirstPage.value) {
-            currentAutoRefreshInterval.value = 60
-            return
-        }
-
-        if (--currentAutoRefreshInterval.value <= 0) {
-            await fetchMails(++automaticRefreshes % 5 === 0)
-            currentAutoRefreshInterval.value = Math.min(1800, 60 * 2 ** Math.min(refreshFailures, 5))
-        }
-    }, 1000)
+    if (request === refreshRequest) await fetchMails()
 })
 
 onBeforeUnmount(() => {
-    clearInterval(timer.value)
+    refreshRequest++
 })
 </script>
 

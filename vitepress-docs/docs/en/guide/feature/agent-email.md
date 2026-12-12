@@ -38,7 +38,9 @@ To let agents consume the mailbox directly, the project adds **server-parsed** r
 | List parsed mails       | GET    | `/api/parsed_mails?limit=&offset=`   | `{ results: [parsedMail], count }`        |
 | Get one parsed mail     | GET    | `/api/parsed_mail/:id`               | `parsedMail`                              |
 
-`limit` is clamped to `1..100`, `offset` is 0-based.
+`limit` must be between 1 and 100, and `offset` starts at 0.
+
+Use `include_count=false` to skip the mailbox total when polling. To fetch older messages, pass the last message ID from the previous page as `before_id`. [Polling and pagination parameters](./mail-api.md#polling-and-pagination)
 
 `parsedMail` shape:
 

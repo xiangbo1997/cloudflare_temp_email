@@ -4,6 +4,54 @@ import { WORKER_URL, createTestAddress, seedTestMail, deleteAddress } from '../.
 const ADMIN_HEADERS = { 'x-admin-auth': 'e2e-admin-pass' };
 
 test.describe('Mail Detail', () => {
+  for (const endpoint of ['mails', 'parsed_mails']) {
+    test(`${endpoint} skips optional counts and paginates by ID`, async ({ request }) => {
+      const { jwt, address } = await createTestAddress(request, 'mail-cursor');
+      let otherJwt: string | undefined;
+      const list = (query: string) => request.get(`${WORKER_URL}/api/${endpoint}?${query}`, {
+        headers: { Authorization: `Bearer ${jwt}` },
+      });
+
+      try {
+        const other = await createTestAddress(request, 'mail-cursor-other');
+        otherJwt = other.jwt;
+        await seedTestMail(request, address, { subject: 'Older message' });
+        await seedTestMail(request, other.address, { subject: 'Another mailbox' });
+        await seedTestMail(request, address, { subject: 'Newer message' });
+
+        const firstPage = await list('limit=1&offset=0');
+        expect(firstPage.ok()).toBe(true);
+        const { results: [newest], count } = await firstPage.json();
+        expect(count).toBe(2);
+
+        const poll = await list('limit=1&offset=0&include_count=false');
+        expect(poll.ok()).toBe(true);
+        expect(await poll.json()).toEqual({ results: [newest], count: 0 });
+
+        await seedTestMail(request, address, { subject: 'Arrived between pages' });
+        const nextPage = await list(`limit=1&before_id=${newest.id}`);
+        expect(nextPage.ok()).toBe(true);
+        const { results: [older], count: cursorCount } = await nextPage.json();
+        expect(cursorCount).toBe(0);
+        expect(older.id).toBeLessThan(newest.id);
+        expect(older.address).toBe(address);
+
+        const end = await list(`limit=1&before_id=${older.id}`);
+        expect(end.ok()).toBe(true);
+        expect(await end.json()).toEqual({ results: [], count: 0 });
+
+        const partialPage = await list('limit=10&offset=0');
+        expect(partialPage.ok()).toBe(true);
+        expect((await partialPage.json()).count).toBe(3);
+        expect((await list('limit=1&before_id=1.5')).status()).toBe(400);
+        expect((await list(`limit=1&offset=1&before_id=${newest.id}`)).status()).toBe(400);
+      } finally {
+        await deleteAddress(request, jwt);
+        if (otherJwt) await deleteAddress(request, otherJwt);
+      }
+    });
+  }
+
   test('fetch a single mail by ID', async ({ request }) => {
     const { jwt, address } = await createTestAddress(request, 'detail-get');
 

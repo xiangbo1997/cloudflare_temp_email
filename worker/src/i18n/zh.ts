@@ -126,6 +126,7 @@ const messages: LocaleMessages = {
     // Pagination related
     InvalidLimitMsg: "无效的 limit 参数",
     InvalidOffsetMsg: "无效的 offset 参数",
+    InvalidBeforeIdMsg: "before_id 必须是正整数，且 offset 只能为 0 或省略",
 
     // Clear inbox/sent items related
     FailedClearInboxMsg: "清空收件箱失败",

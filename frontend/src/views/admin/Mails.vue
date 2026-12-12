@@ -17,11 +17,12 @@ const queryMail = () => {
     mailBoxKey.value = Date.now();
 }
 
-const fetchMailData = async (limit, offset) => {
+const fetchMailData = async (limit, offset, includeCount) => {
     return await api.fetch(
         `/admin/mails`
         + `?limit=${limit}`
         + `&offset=${offset}`
+        + `&include_count=${includeCount}`
         + (adminMailTabAddress.value ? `&address=${adminMailTabAddress.value}` : '')
     );
 }
